@@ -167,14 +167,19 @@ def main() -> int:
     total_gb_env = os.environ.get("UNICOM_TOTAL_GB", "").strip()
     total_gb = float(total_gb_env) if total_gb_env else None
 
-    if not re.fullmatch(r"1\d{10}", mobile) or not password:
-        print("ERROR: UNICOM_MOBILE (11 digits) and UNICOM_PASSWORD are required.")
+    cookie = os.environ.get("UNICOM_COOKIE", "").strip()
+
+    if not re.fullmatch(r"1\d{10}", mobile) or (not cookie and not password):
+        print("ERROR: UNICOM_MOBILE (11 digits) and UNICOM_PASSWORD or UNICOM_COOKIE are required.")
         return 1
 
     ua = build_ua(mobile)
     session = requests.Session()
 
-    if not login(session, mobile, password, app_id, ua):
+    if cookie:
+        session.headers.update({"Cookie": cookie, "User-Agent": ua})
+        print("[auth] using existing session cookie (skipping password login)")
+    elif not login(session, mobile, password, app_id, ua):
         print("ERROR: Login failed. Check UNICOM_PASSWORD / UNICOM_APP_ID, or retry later.")
         return 2
 
