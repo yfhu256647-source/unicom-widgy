@@ -80,6 +80,12 @@ def login(session: requests.Session, mobile: str, password: str, app_id: str, ua
     resp = session.post(LOGIN_URL, data=form, headers={"User-Agent": ua}, timeout=20)
     has_token = "a_token" in session.cookies or "token_online" in resp.text
     print(f"[login] HTTP {resp.status_code}, a_token={'yes' if 'a_token' in session.cookies else 'no'}")
+    if not has_token:
+        try:
+            body = resp.json()
+            print(f"[login] code={body.get('code')} dsc={body.get('dsc') or body.get('mainDesc')}")
+        except ValueError:
+            print(f"[login] body={resp.text[:300]}")
     return has_token
 
 
