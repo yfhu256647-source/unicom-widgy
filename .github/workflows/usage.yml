@@ -29,6 +29,7 @@ jobs:
           UNICOM_MOBILE: ${{ secrets.UNICOM_MOBILE }}
           UNICOM_PASSWORD: ${{ secrets.UNICOM_PASSWORD }}
           UNICOM_COOKIE: ${{ secrets.UNICOM_COOKIE }}
+          UNICOM_OPENID: ${{ secrets.UNICOM_OPENID }}
           UNICOM_APP_ID: ${{ secrets.UNICOM_APP_ID }}
           UNICOM_TOTAL_GB: ${{ secrets.UNICOM_TOTAL_GB }}
         run: python unicom_usage.py
