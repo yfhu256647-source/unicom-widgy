@@ -31,6 +31,7 @@ jobs:
           UNICOM_COOKIE: ${{ secrets.UNICOM_COOKIE }}
           UNICOM_OPENID: ${{ secrets.UNICOM_OPENID }}
           UNICOM_ECS_TOKEN: ${{ secrets.UNICOM_ECS_TOKEN }}
+          UNICOM_TOKEN_ONLINE: ${{ secrets.UNICOM_TOKEN_ONLINE }}
           UNICOM_APP_ID: ${{ secrets.UNICOM_APP_ID }}
           UNICOM_TOTAL_GB: ${{ secrets.UNICOM_TOTAL_GB }}
         run: python unicom_usage.py
