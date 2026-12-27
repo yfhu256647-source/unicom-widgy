@@ -2,7 +2,7 @@ name: Unicom Usage for Widgy
 
 on:
   schedule:
-    - cron: '0 22 * * *'  # UTC 22:00 = Beijing 06:00 daily (next day)
+    - cron: '0 21 * * *'  # UTC 21:00 = Beijing 05:00 daily (next day)
   workflow_dispatch:      # allow manual run
 
 permissions:
