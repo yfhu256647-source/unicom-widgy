@@ -360,6 +360,77 @@ ECS_FORM_BASE = {
     "ticketChannel": "", "userNumber": "", "language": "chinese",
 }
 
+# ---- token_online channel (long-lived online token, no password / no SMS) ----
+# Based on dengfhqqq/ChinaUnicomMonitor (ChinaUnicom_Token.py)
+TOKEN_ONLINE_URL = "https://loginxhm.10010.com/mobileService/onLine.htm"
+TOKEN_ONLINE_APP_ID = (
+    "86b8be06f56ba55e9fa7dff134c6b16c62ca7f319da4a958dd0afa0bf9f36f1daa9922869a8d2313b6f2f"
+    "9f3b57f2901f0021c4575e4b6949ae18b7f6761d465c12321788dcd980aa1a641789d1188bb"
+)
+TOKEN_ONLINE_VERSION = "iphone_c@11.0503"
+TOKEN_ONLINE_DEVICE_CODE = "866265039370040"
+TOKEN_ONLINE_UA = (
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 16_1_2 like Mac OS X) AppleWebKit/605.1.15 "
+    "(KHTML, like Gecko) Mobile/15E148 unicom{version:iphone_c@11.0503}"
+)
+TOKEN_ONLINE_FLOW_URL = (
+    "https://m.client.10010.com/servicequerybusiness/operationservice/"
+    "queryOcsPackageFlowLeftContentRevisedInJune"
+)
+
+
+def fetch_by_token_online(token: str, mobile: str, total_gb) -> dict | None:
+    """Exchange a long-lived token_online for a session and query remaining data."""
+    session = requests.Session()
+    headers = {"User-Agent": TOKEN_ONLINE_UA, "Content-Type": "application/x-www-form-urlencoded"}
+    form = {
+        "token_online": token,
+        "reqtime": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "appId": TOKEN_ONLINE_APP_ID,
+        "version": TOKEN_ONLINE_VERSION,
+        "step": "bindlist",
+        "isFirstInstall": 0,
+        "deviceModel": "iPhone",
+        "deviceCode": TOKEN_ONLINE_DEVICE_CODE,
+    }
+    try:
+        r = session.post(TOKEN_ONLINE_URL, data=form, headers=headers, timeout=25)
+        res = r.json()
+        dsc = res.get("dsc") or res.get("msg") or ""
+        try:
+            dsc = dsc.encode("latin1").decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            pass
+        print(
+            f"[token_online/login] HTTP {r.status_code}, code={res.get('code')}, "
+            f"dsc={dsc}, keys={list(res.keys())[:12]}"
+        )
+        if str(res.get("code")) != "0":
+            return None
+    except Exception as e:
+        print(f"[token_online/login] ERROR {type(e).__name__}: {str(e)[:120]}")
+        return None
+
+    h = {"User-Agent": TOKEN_ONLINE_UA, "Referer": "https://img.client.10010.com/"}
+    try:
+        r = session.post(TOKEN_ONLINE_FLOW_URL, headers=h, timeout=25)
+        raw = r.text
+        print(f"[token_online/flow] HTTP {r.status_code}, len={len(raw)}")
+        items = parse_flow(raw)
+        if items:
+            return build_data(items, {}, total_gb, mobile, "token_online")
+        print("[token_online/flow] snippet:", raw[:300])
+        try:
+            data = parse_proxy_usage(r.json(), mobile, total_gb)
+            if data:
+                data["channel"] = "token_online"
+                return data
+        except ValueError:
+            pass
+    except Exception as e:
+        print(f"[token_online/flow] ERROR {type(e).__name__}: {str(e)[:120]}")
+    return None
+
 
 def fetch_by_ecs_token(ecs_token: str, mobile: str, total_gb) -> dict | None:
     """Query remaining data with a captured ecs_token only (no login -> no risk control)."""
@@ -524,10 +595,18 @@ def main() -> int:
     cookie = os.environ.get("UNICOM_COOKIE", "").strip()
     openid = os.environ.get("UNICOM_OPENID", "").strip()
     ecs_token = os.environ.get("UNICOM_ECS_TOKEN", "").strip()
+    token_online = os.environ.get("UNICOM_TOKEN_ONLINE", "").strip()
 
-    if not (ecs_token or openid or cookie or password):
-        print("ERROR: One of UNICOM_ECS_TOKEN, UNICOM_OPENID, UNICOM_COOKIE or UNICOM_PASSWORD is required.")
+    if not (token_online or ecs_token or openid or cookie or password):
+        print("ERROR: One of UNICOM_TOKEN_ONLINE, UNICOM_ECS_TOKEN, UNICOM_OPENID, UNICOM_COOKIE or UNICOM_PASSWORD is required.")
         return 1
+
+    if token_online:
+        print("[auth] using long-lived token_online (no password / no SMS)")
+        data = fetch_by_token_online(token_online, mobile, total_gb)
+        if data:
+            return write_output(data)
+        print("[auth] token_online failed, falling back to next credential")
 
     if ecs_token:
         print("[auth] using captured ecs_token (no login, no risk control)")
