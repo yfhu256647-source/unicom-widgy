@@ -34,6 +34,49 @@ LOGIN_URL = "https://m.client.10010.com/mobileService/login.htm"
 FLOW_URL = "https://m.client.10010.com/mobileservicequery/operationservice/queryOcsPackageFlowLeftContent"
 BALANCE_URL = "https://m.client.10010.com/mobileservicequery/balancenew/accountBalancenew.htm"
 
+# ---- WeChat mini-program channel (openid only, no cookie / no password / no SMS) ----
+# Based on the public reverse-engineering work of Testplayers/unicom-mini-ha.
+WX_APPID = "wx56af9763578b9a93"
+WX_API_BASE = "https://mina.10010.com/wxapplet/weixinNew/"
+WX_GET_TOKEN = WX_API_BASE + "getToken"
+WX_SSPBIGBALL = WX_API_BASE + "sspbigball"
+WX_GET_TICKET = WX_API_BASE + "getTicket"
+WX_SERVICE_ENTRANCE = "https://mxx.client.10010.com/servicebusiness/wx/serviceEntrance"
+WX_SERVICE_CODE = "YH10005"
+WX_SERVICE_CHANNEL = "XCXYLCXYY"
+WX_MXX_FLOW = (
+    "https://mxx.client.10010.com/servicequerybusiness/operationservice/"
+    "queryOcsPackageFlowLeftContentRevisedInJune"
+)
+WX_PUBKEY_B64 = (
+    "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7vCN/AU3QMTuRcQoOsJP1fo6LbU++DxS1QQbgYrkmatPbb7Hactr7O"
+    "cTLWYa/ZoOUNuYeCFQtrJ8P8YIDASn2wjIwFteCIdOeWMUcKahdaNvqiS40epA2jFSiC/4hwZXDFNlPtrWsllcCtVFPV1bEGh3"
+    "rYKQNI/ZZQVMKzuccSV0BwIC/EjSwaPY1p7x7ACki5V3VPwBut2xkmVDsJDKrgwBDeevpZHKKdHJKMUV8S9NbO7Mq4MbprnTMw"
+    "Gt69no7KP2P38Mh+FMbMBIaIolggjjudziyWE9HdaJQiY9cWb9PFJzwY3/nxDHU5nBOeTI/FEo3sWrKWLEdFILIlxGmQIDAQAB"
+)
+WX_REFERER = "https://servicewechat.com/%s/494/page-frame.html" % WX_APPID
+WX_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36 MicroMessenger/7.0"
+)
+WX_HEADERS_JSON = {
+    "Content-Type": "application/json",
+    "User-Agent": WX_UA,
+    "xweb_xhr": "1",
+    "X-Tingyun": "c=M|4Nl_NnGbjwY",
+    "Accept": "*/*",
+    "Accept-Language": "zh-CN,zh;q=0.9",
+    "Referer": WX_REFERER,
+}
+WX_HEADERS_FORM = {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "User-Agent": WX_UA,
+    "xweb_xhr": "1",
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "zh-CN,zh;q=0.9",
+    "Referer": WX_REFERER,
+}
+
 
 def rsa_encrypt(text: str) -> str:
     pub = serialization.load_pem_public_key(RSA_PUBLIC_KEY.encode("ascii"))
@@ -160,6 +203,148 @@ def parse_balance(raw: str) -> dict:
     return result
 
 
+def wx_encrypt(text: str) -> str:
+    """RSA_PKCS1v15 + base64 using the mini-program's built-in 2048-bit public key."""
+    pub = serialization.load_der_public_key(base64.b64decode(WX_PUBKEY_B64))
+    return base64.b64encode(pub.encrypt(text.encode("utf-8"), padding.PKCS1v15())).decode("ascii")
+
+
+def wx_post_json(session: requests.Session, url: str, payload: dict) -> dict:
+    resp = session.post(url, json=payload, headers=WX_HEADERS_JSON, timeout=25)
+    try:
+        return resp.json()
+    except ValueError:
+        return {"code": "parse_error", "raw": resp.text[:200]}
+
+
+def wx_microhall_cookies(session: requests.Session, ticket: str) -> dict:
+    """Follow serviceEntrance 302 hops manually to collect microHall session cookies."""
+    cookies = {}
+    url = WX_SERVICE_ENTRANCE
+    params = {
+        "ticket": ticket,
+        "servicecode": WX_SERVICE_CODE,
+        "ticketChannel": WX_SERVICE_CHANNEL,
+    }
+    for _ in range(4):
+        if not url:
+            break
+        resp = session.get(url, params=params, headers=WX_HEADERS_FORM, allow_redirects=False, timeout=25)
+        for key, morsel in resp.cookies.items():
+            cookies[key] = morsel.value
+        location = resp.headers.get("Location")
+        if resp.status_code in (301, 302, 303, 307, 308) and location:
+            url, params = location, None
+            continue
+        break
+    return cookies
+
+
+def fetch_by_openid(openid: str, mobile: str, total_gb_env: float | None) -> dict | None:
+    """Query usage via WeChat mini-program openid (long-lived, no cookie/password needed)."""
+    import urllib.parse
+
+    session = requests.Session()
+    token_resp = wx_post_json(session, WX_GET_TOKEN, {"openid": wx_encrypt(openid), "channel": "wxmini"})
+    if token_resp.get("code") != "0000":
+        print(f"[wx] getToken failed: {str(token_resp)[:200]}")
+        return None
+    token = urllib.parse.unquote(str(token_resp.get("data") or ""))
+    blob = wx_encrypt(token + openid)
+
+    overview_resp = wx_post_json(session, WX_SSPBIGBALL, {"openid": blob, "channel": "wxmini"})
+    if overview_resp.get("code") != "0000":
+        print(f"[wx] sspbigball failed: {str(overview_resp)[:200]}")
+        return None
+    overview = overview_resp.get("data") or {}
+    flow_res = overview.get("flowResource") or {}
+    print(f"[wx] overview flow={flow_res.get('flowPersent')} {flow_res.get('newUnit')}")
+
+    used_gb = None
+    total_gb = None
+    remain_gb = None
+    items = []
+    main_item = "剩余通用流量"
+
+    # Try the micro-hall detailed flow endpoint first (gives used/total/remain in GB).
+    try:
+        ticket_resp = wx_post_json(session, WX_GET_TICKET, {"openId": blob, "channel": "wxmini"})
+        ticket = str(ticket_resp.get("data") or "") if ticket_resp.get("code") == "0000" else ""
+        if ticket:
+            cookies = wx_microhall_cookies(session, ticket)
+            if cookies.get("microHallUser"):
+                headers = dict(WX_HEADERS_FORM)
+                headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
+                form = {
+                    "duanlianjieabc": "", "channelCode": "", "serviceType": "",
+                    "saleChannel": "", "externalSources": "", "contactCode": "",
+                    "ticket": ticket, "ticketPhone": "wx", "ticketChannel": WX_SERVICE_CHANNEL,
+                    "language": "chinese",
+                }
+                resp = session.post(WX_MXX_FLOW, data=form, headers=headers, timeout=30)
+                detail = resp.json()
+                blocks = {
+                    str(x.get("type", "")).lower(): x
+                    for x in (detail.get("resources") or [])
+                    if isinstance(x, dict)
+                }
+                flow_blk = blocks.get("flow") or {}
+                def mb_to_gb(v):
+                    try:
+                        return round(float(v) / 1024, 2)
+                    except (TypeError, ValueError):
+                        return None
+                used_gb = mb_to_gb(flow_blk.get("userResource"))
+                remain_gb = mb_to_gb(flow_blk.get("remainResource"))
+                if used_gb is not None and remain_gb is not None:
+                    total_gb = round(used_gb + remain_gb, 2)
+                for det in (flow_blk.get("details") or []):
+                    if not isinstance(det, dict):
+                        continue
+                    items.append({
+                        "name": det.get("addUpItemName") or "",
+                        "used_gb": mb_to_gb(det.get("use")),
+                        "remain_gb": mb_to_gb(det.get("remain")),
+                        "total_gb": mb_to_gb(det.get("total")),
+                    })
+                main_item = detail.get("packageName") or "微信微厅余量明细"
+                print(f"[wx] microhall flow: used={used_gb} remain={remain_gb} total={total_gb}")
+    except Exception as exc:
+        print(f"[wx] microhall detail unavailable: {type(exc).__name__}: {str(exc)[:120]}")
+
+    # Fallback to the overview "big ball" remaining data.
+    if remain_gb is None:
+        try:
+            remain_gb = float(flow_res.get("flowPersent"))
+            unit = (flow_res.get("newUnit") or "GB").upper()
+            if unit in ("MB", "M"):
+                remain_gb = round(remain_gb / 1024, 2)
+        except (TypeError, ValueError):
+            remain_gb = None
+        if total_gb_env is not None and remain_gb is not None:
+            total_gb = total_gb_env
+            used_gb = round(max(0.0, total_gb - remain_gb), 2)
+
+    if remain_gb is None and used_gb is None:
+        print("[wx] no flow numbers parsed")
+        return None
+
+    percent = round(used_gb / total_gb * 100, 1) if (used_gb is not None and total_gb) else None
+    now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
+    return {
+        "updated_at": now.strftime("%Y-%m-%d %H:%M"),
+        "mobile": mask_mobile(mobile),
+        "main_item": main_item,
+        "remain_gb": remain_gb,
+        "total_gb": total_gb,
+        "used_gb": used_gb,
+        "percent": percent,
+        "balance": {},
+        "items": items,
+        "channel": "wxmini",
+    }
+
+
 def main() -> int:
     mobile = os.environ.get("UNICOM_MOBILE", "").strip()
     password = os.environ.get("UNICOM_PASSWORD", "").strip()
@@ -168,9 +353,22 @@ def main() -> int:
     total_gb = float(total_gb_env) if total_gb_env else None
 
     cookie = os.environ.get("UNICOM_COOKIE", "").strip()
+    openid = os.environ.get("UNICOM_OPENID", "").strip()
 
-    if not re.fullmatch(r"1\d{10}", mobile) or (not cookie and not password):
-        print("ERROR: UNICOM_MOBILE (11 digits) and UNICOM_PASSWORD or UNICOM_COOKIE are required.")
+    if not (openid or cookie or password):
+        print("ERROR: One of UNICOM_OPENID, UNICOM_COOKIE or UNICOM_PASSWORD is required.")
+        return 1
+
+    if openid:
+        print("[auth] using WeChat mini-program openid (no cookie / password needed)")
+        data = fetch_by_openid(openid, mobile, total_gb)
+        if not data:
+            print("ERROR: WeChat mini-program query failed. Check UNICOM_OPENID.")
+            return 4
+        return write_output(data)
+
+    if not re.fullmatch(r"1\d{10}", mobile):
+        print("ERROR: UNICOM_MOBILE (11 digits) is required for cookie/password mode.")
         return 1
 
     ua = build_ua(mobile)
@@ -220,10 +418,17 @@ def main() -> int:
         "percent": percent,
         "balance": balance,
         "items": items,
+        "channel": "client",
     }
+    return write_output(data)
 
+
+def write_output(data: dict) -> int:
+    """Write usage.json and the Widgy-friendly two-line usage.txt."""
+    used_gb, total_gb, remain_gb = data.get("used_gb"), data.get("total_gb"), data.get("remain_gb")
+    now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
     lines = []
-    if used_gb is not None and total_gb is not None:
+    if used_gb is not None and total_gb is not None and remain_gb is not None:
         lines.append(f"已用 {used_gb:g} GB / {total_gb:g} GB")
         lines.append(f"剩余 {remain_gb:g} GB")
     elif remain_gb is not None:
