@@ -1,0 +1,27 @@
+name: LiveContainer 7-day countdown
+
+on:
+  schedule:
+    - cron: '0 23 * * *'  # UTC 23:00 = Beijing 07:00 daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  countdown:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Recalculate LC remaining sign days
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: python .github/lc_countdown.py
