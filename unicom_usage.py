@@ -684,13 +684,15 @@ def write_output(data: dict) -> int:
     """Write usage.json and the Widgy-friendly two-line usage.txt."""
     used_gb, total_gb, remain_gb = data.get("used_gb"), data.get("total_gb"), data.get("remain_gb")
     now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
+    if remain_gb is None and used_gb is not None and total_gb is not None:
+        remain_gb = round(max(0.0, total_gb - used_gb), 2)
     lines = []
-    if used_gb is not None and total_gb is not None and remain_gb is not None:
-        lines.append(f"已用 {used_gb:g} GB / {total_gb:g} GB")
+    if remain_gb is not None:
         lines.append(f"剩余 {remain_gb:g} GB")
-    elif remain_gb is not None:
-        lines.append(f"剩余流量 {remain_gb:g} GB")
-        lines.append(f"更新 {now.strftime('%m-%d %H:%M')}")
+        if total_gb is not None:
+            lines.append(f"共 {total_gb:g} GB")
+        else:
+            lines.append(f"更新 {now.strftime('%m-%d %H:%M')}")
     else:
         lines.append("流量查询成功但无法解析数值，请查看 usage.json")
     usage_txt = "\n".join(lines) + "\n"
