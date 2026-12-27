@@ -1,5 +1,4 @@
 {
-  "updated_at": "2026-12-28 06:25",
   "mobile": "18*******26",
   "main_item": "通用流量（余量面板）",
   "remain_gb": 26.39,
@@ -8,6 +7,7 @@
   "percent": 56.0,
   "items": [],
   "channel": "ecs_token/proxy",
-  "line1": "已用 33.64 GB / 60.04 GB",
-  "line2": "剩余 26.39 GB"
+  "line1": "剩余 26.39 GB",
+  "line2": "共 60.04 GB",
+  "updated_at": "2026-12-28 06:25"
 }
