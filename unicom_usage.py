@@ -345,6 +345,157 @@ def fetch_by_openid(openid: str, mobile: str, total_gb_env: float | None) -> dic
     }
 
 
+ECS_ACC = (
+    "sGPt3BqyB6Z8STGQtqwLkkapYkz97jot5FVcLTq2IuxlXuBzS1vqZlKEe9Ac4QHJBkBAZYrKQKZyUhWatBMozAVYOL1Wd7sO"
+    "/hXwCTggEcCFgpgaBytbG99HN3xavOGbeDtTZGV7eiBYSsQNhJ3wRvnvN2PKXFzBLhPa8i0j8Gs="
+)
+ECS_FLOW_URL = (
+    "https://m.client.10010.com/servicequerybusiness/operationservice/"
+    "queryOcsPackageFlowLeftContentRevisedInJune"
+)
+ECS_PROXY_URL = "https://networkapi.2t.hk/ocs_proxy/"
+ECS_FORM_BASE = {
+    "duanlianjieabc": "", "channelCode": "", "serviceType": "", "saleChannel": "",
+    "externalSources": "", "contactCode": "", "ticket": "", "ticketPhone": "",
+    "ticketChannel": "", "userNumber": "", "language": "chinese",
+}
+
+
+def fetch_by_ecs_token(ecs_token: str, mobile: str, total_gb) -> dict | None:
+    """Query remaining data with a captured ecs_token only (no login -> no risk control)."""
+    ua = (
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 "
+        "(KHTML, like Gecko) Mobile/15E148 unicom{version:iphone_c@13.0100}"
+    )
+    base_h = {
+        "User-Agent": ua,
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Origin": "https://imgxx.client.10010.com",
+        "Referer": "https://imgxx.client.10010.com/",
+        "Accept": "*/*",
+    }
+
+    attempts = [
+        ("cookie", dict(base_h, Cookie=f"ecs_token={ecs_token}"), dict(ECS_FORM_BASE, ecs_acc=ECS_ACC)),
+        ("header", dict(base_h, ecs_token=ecs_token), dict(ECS_FORM_BASE, ecs_acc=ECS_ACC)),
+        ("form", base_h, dict(ECS_FORM_BASE, ecs_token=ecs_token, ecs_acc=ECS_ACC)),
+    ]
+    for label, headers, form in attempts:
+        try:
+            r = requests.post(ECS_FLOW_URL, data=form, headers=headers, timeout=25)
+            raw = r.text
+            items = parse_flow(raw)
+            print(f"[ecs_token/{label}] HTTP {r.status_code}, len={len(raw)}, items={len(items)}")
+            if items:
+                return build_data(items, {}, total_gb, mobile, "ecs_token/" + label)
+            if len(raw) < 120:
+                print(f"[ecs_token/{label}] resp={raw[:120]}")
+        except Exception as e:
+            print(f"[ecs_token/{label}] ERROR {type(e).__name__}: {str(e)[:120]}")
+
+    # Fallback: public panel proxy (accepts ecs_token + ecs_acc)
+    try:
+        r = requests.post(
+            ECS_PROXY_URL,
+            data=json.dumps({"ecs_token": ecs_token, "ecs_acc": ECS_ACC}),
+            headers={"Content-Type": "text/plain;charset=UTF-8", "Accept": "application/json"},
+            timeout=30,
+        )
+        j = r.json()
+        print(f"[ecs_token/proxy] HTTP {r.status_code}, keys={list(j.keys())[:12]}")
+        if j.get("ok") is not False:
+            data = parse_proxy_usage(j, mobile, total_gb)
+            if data:
+                return data
+        else:
+            print(f"[ecs_token/proxy] {j.get('code')}: {j.get('msg')}")
+    except Exception as e:
+        print(f"[ecs_token/proxy] ERROR {type(e).__name__}: {str(e)[:120]}")
+    return None
+
+
+def parse_proxy_usage(j: dict, mobile: str, total_gb) -> dict | None:
+    """Parse the public panel's structured usage JSON."""
+    import datetime as _dt
+
+    def find_num(obj, names, depth=0):
+        if depth > 6 or not isinstance(obj, (dict, list)):
+            return None
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                kl = str(k).lower()
+                if any(n in kl for n in names) and isinstance(v, (int, float)):
+                    return float(v)
+            for v in obj.values():
+                got = find_num(v, names, depth + 1)
+                if got is not None:
+                    return got
+        elif isinstance(obj, list):
+            for v in obj:
+                got = find_num(v, names, depth + 1)
+                if got is not None:
+                    return got
+        return None
+
+    remain = find_num(j, ("remain", "left", "remainflow", "surplus"))
+    total = find_num(j, ("total", "sum"))
+    used = find_num(j, ("used", "use", "usage"))
+    # Values may be in MB or GB; choose GB if <= 1024, else MB
+    def to_gb(v):
+        if v is None:
+            return None
+        return round(v / 1024, 2) if v > 1024 else round(v, 2)
+
+    remain_gb, total_gb_v, used_gb = to_gb(remain), to_gb(total), to_gb(used)
+    if remain_gb is None and used_gb is None:
+        print("[ecs_token/proxy] raw snippet:", json.dumps(j, ensure_ascii=False)[:600])
+        return None
+    if total_gb is not None:
+        total_gb_v = total_gb
+    if used_gb is None and total_gb_v is not None and remain_gb is not None:
+        used_gb = round(max(0.0, total_gb_v - remain_gb), 2)
+    if remain_gb is None and total_gb_v is not None and used_gb is not None:
+        remain_gb = round(max(0.0, total_gb_v - used_gb), 2)
+    now = _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=8)))
+    return {
+        "updated_at": now.strftime("%Y-%m-%d %H:%M"),
+        "mobile": mask_mobile(mobile),
+        "main_item": "ecs_token/proxy",
+        "remain_gb": remain_gb,
+        "total_gb": total_gb_v,
+        "used_gb": used_gb,
+        "percent": round(used_gb / total_gb_v * 100, 1) if total_gb_v and used_gb is not None else None,
+        "items": [],
+        "channel": "ecs_token/proxy",
+    }
+
+
+def build_data(items: list, balance: dict, total_gb, mobile: str, channel: str) -> dict:
+    preferred = [x for x in items if any(k in x["name"] for k in ("套内国内流量", "通用", "国内流量"))]
+    pool = preferred or items
+    main_item = max(pool, key=lambda x: (x["total_gb"] or 0, x["remain_gb"] or 0))
+    remain_gb = main_item["remain_gb"]
+    if total_gb is None:
+        total_gb = main_item["total_gb"]
+    used_gb = main_item["used_gb"]
+    if used_gb is None and total_gb is not None and remain_gb is not None:
+        used_gb = round(max(0.0, total_gb - remain_gb), 2)
+    percent = round(used_gb / total_gb * 100, 1) if total_gb and used_gb is not None else None
+    now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
+    return {
+        "updated_at": now.strftime("%Y-%m-%d %H:%M"),
+        "mobile": mask_mobile(mobile),
+        "main_item": main_item["name"],
+        "remain_gb": remain_gb,
+        "total_gb": total_gb,
+        "used_gb": used_gb,
+        "percent": percent,
+        "balance": balance,
+        "items": items,
+        "channel": channel,
+    }
+
+
 def main() -> int:
     mobile = os.environ.get("UNICOM_MOBILE", "").strip()
     password = os.environ.get("UNICOM_PASSWORD", "").strip()
@@ -354,10 +505,19 @@ def main() -> int:
 
     cookie = os.environ.get("UNICOM_COOKIE", "").strip()
     openid = os.environ.get("UNICOM_OPENID", "").strip()
+    ecs_token = os.environ.get("UNICOM_ECS_TOKEN", "").strip()
 
-    if not (openid or cookie or password):
-        print("ERROR: One of UNICOM_OPENID, UNICOM_COOKIE or UNICOM_PASSWORD is required.")
+    if not (ecs_token or openid or cookie or password):
+        print("ERROR: One of UNICOM_ECS_TOKEN, UNICOM_OPENID, UNICOM_COOKIE or UNICOM_PASSWORD is required.")
         return 1
+
+    if ecs_token:
+        print("[auth] using captured ecs_token (no login, no risk control)")
+        data = fetch_by_ecs_token(ecs_token, mobile, total_gb)
+        if not data:
+            print("ERROR: ecs_token query failed (token may be expired). Re-capture UNICOM_ECS_TOKEN.")
+            return 5
+        return write_output(data)
 
     if openid:
         print("[auth] using WeChat mini-program openid (no cookie / password needed)")
