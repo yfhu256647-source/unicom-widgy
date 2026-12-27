@@ -694,6 +694,9 @@ def write_output(data: dict) -> int:
     else:
         lines.append("流量查询成功但无法解析数值，请查看 usage.json")
     usage_txt = "\n".join(lines) + "\n"
+    data["line1"] = lines[0] if len(lines) > 0 else ""
+    data["line2"] = lines[1] if len(lines) > 1 else ""
+    data["updated_at"] = now.strftime("%Y-%m-%d %H:%M")
 
     root = Path(__file__).resolve().parent
     (root / "usage.json").write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
