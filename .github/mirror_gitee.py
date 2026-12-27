@@ -1,23 +1,24 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Mirror the current repo (including usage.json / usage.txt) to a public Gitee repo.
+"""Upload usage.json / usage.txt to a public Gitee repo via REST API.
 
 Gitee is used as a mainland-China-friendly JSON endpoint for Widgy:
     https://gitee.com/<owner>/unicom-widgy/raw/main/usage.json
 
-Requires GITEE_TOKEN env var (Gitee private token with `projects` / repo read-write scope).
-Token is never written to disk or repo config.
+Uses file contents API instead of git push: GitHub Actions checkout is shallow,
+and Gitee rejects shallow updates. Token is read from GITEE_TOKEN env only.
 """
 import base64
+import datetime
 import json
 import os
-import subprocess
 import sys
 import urllib.error
 import urllib.request
 
 REPO_NAME = "unicom-widgy"
 API = "https://gitee.com/api/v5"
+FILES = ("usage.json", "usage.txt")
 
 
 def api(method, path, token, body=None):
@@ -41,16 +42,6 @@ def api(method, path, token, body=None):
             return e.code, json.loads(raw or "{}")
         except json.JSONDecodeError:
             return e.code, {"message": raw[:200]}
-
-
-def run(cmd, cwd=None):
-    r = subprocess.run(cmd, cwd=cwd, text=True, capture_output=True)
-    if r.stdout:
-        print(r.stdout.strip(), flush=True)
-    if r.stderr:
-        print(r.stderr.strip(), flush=True)
-    if r.returncode:
-        sys.exit(r.returncode)
 
 
 def main():
@@ -85,15 +76,30 @@ def main():
         else:
             sys.exit(f"ERROR: create Gitee repo failed ({status}): {repo.get('message')}")
 
-    auth = base64.b64encode(("oauth2:" + token).encode()).decode()
-    url = f"https://gitee.com/{owner}/{REPO_NAME}.git"
-    run(
-        [
-            "git",
-            "-c", f"http.extraHeader=Authorization: Basic {auth}",
-            "push", "--force", url, "HEAD:main",
-        ]
-    )
+    # Uploading the first file via contents API creates the main branch automatically.
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    for name in FILES:
+        if not os.path.isfile(name):
+            print(f"WARN: {name} not found, skip", flush=True)
+            continue
+        content = base64.b64encode(open(name, "rb").read()).decode("ascii")
+        path = f"/repos/{owner}/{REPO_NAME}/contents/{name}"
+        status, existing = api("GET", path + "?ref=main", token)
+        body = {
+            "branch": "main",
+            "content": content,
+            "message": f"chore: update {name} {stamp}",
+        }
+        method = "POST"
+        if status == 200 and isinstance(existing, dict) and existing.get("sha"):
+            body["sha"] = existing["sha"]
+            method = "PUT"  # Gitee uses PUT to update an existing file, POST to create
+        status, res = api(method, path, token, body)
+        if status in (200, 201):
+            print(f"uploaded {name}: HTTP {status}", flush=True)
+        else:
+            sys.exit(f"ERROR: upload {name} failed ({status}): {res}")
+
     print(f"Gitee raw usage.json: https://gitee.com/{owner}/{REPO_NAME}/raw/main/usage.json", flush=True)
 
 
