@@ -375,25 +375,7 @@ def fetch_by_ecs_token(ecs_token: str, mobile: str, total_gb) -> dict | None:
         "Accept": "*/*",
     }
 
-    attempts = [
-        ("cookie", dict(base_h, Cookie=f"ecs_token={ecs_token}"), dict(ECS_FORM_BASE, ecs_acc=ECS_ACC)),
-        ("header", dict(base_h, ecs_token=ecs_token), dict(ECS_FORM_BASE, ecs_acc=ECS_ACC)),
-        ("form", base_h, dict(ECS_FORM_BASE, ecs_token=ecs_token, ecs_acc=ECS_ACC)),
-    ]
-    for label, headers, form in attempts:
-        try:
-            r = requests.post(ECS_FLOW_URL, data=form, headers=headers, timeout=25)
-            raw = r.text
-            items = parse_flow(raw)
-            print(f"[ecs_token/{label}] HTTP {r.status_code}, len={len(raw)}, items={len(items)}")
-            if items:
-                return build_data(items, {}, total_gb, mobile, "ecs_token/" + label)
-            if len(raw) < 120:
-                print(f"[ecs_token/{label}] resp={raw[:120]}")
-        except Exception as e:
-            print(f"[ecs_token/{label}] ERROR {type(e).__name__}: {str(e)[:120]}")
-
-    # Fallback: public panel proxy (accepts ecs_token + ecs_acc)
+    # Primary: public panel proxy (accepts ecs_token + ecs_acc, returns structured usage)
     try:
         r = requests.post(
             ECS_PROXY_URL,
@@ -411,60 +393,96 @@ def fetch_by_ecs_token(ecs_token: str, mobile: str, total_gb) -> dict | None:
             print(f"[ecs_token/proxy] {j.get('code')}: {j.get('msg')}")
     except Exception as e:
         print(f"[ecs_token/proxy] ERROR {type(e).__name__}: {str(e)[:120]}")
+
+    # Fallback: direct H5 endpoint
+    attempts = [
+        ("cookie", dict(base_h, Cookie=f"ecs_token={ecs_token}"), dict(ECS_FORM_BASE, ecs_acc=ECS_ACC)),
+        ("header", dict(base_h, ecs_token=ecs_token), dict(ECS_FORM_BASE, ecs_acc=ECS_ACC)),
+        ("form", base_h, dict(ECS_FORM_BASE, ecs_token=ecs_token, ecs_acc=ECS_ACC)),
+    ]
+    for label, headers, form in attempts:
+        try:
+            r = requests.post(ECS_FLOW_URL, data=form, headers=headers, timeout=25)
+            raw = r.text
+            items = parse_flow(raw)
+            print(f"[ecs_token/{label}] HTTP {r.status_code}, len={len(raw)}, items={len(items)}")
+            if items:
+                return build_data(items, {}, total_gb, mobile, "ecs_token/" + label)
+            if len(raw) < 120:
+                print(f"[ecs_token/{label}] resp={raw[:120]}")
+        except Exception as e:
+            print(f"[ecs_token/{label}] ERROR {type(e).__name__}: {str(e)[:120]}")
     return None
 
 
 def parse_proxy_usage(j: dict, mobile: str, total_gb) -> dict | None:
-    """Parse the public panel's structured usage JSON."""
+    """Parse the Unicom usage panel JSON (MB values inside flowType=1 details)."""
     import datetime as _dt
 
-    def find_num(obj, names, depth=0):
-        if depth > 6 or not isinstance(obj, (dict, list)):
+    def num(v):
+        try:
+            return float(v)
+        except (TypeError, ValueError):
             return None
-        if isinstance(obj, dict):
-            for k, v in obj.items():
-                kl = str(k).lower()
-                if any(n in kl for n in names) and isinstance(v, (int, float)):
-                    return float(v)
-            for v in obj.values():
-                got = find_num(v, names, depth + 1)
-                if got is not None:
-                    return got
-        elif isinstance(obj, list):
-            for v in obj:
-                got = find_num(v, names, depth + 1)
-                if got is not None:
-                    return got
-        return None
 
-    remain = find_num(j, ("remain", "left", "remainflow", "surplus"))
-    total = find_num(j, ("total", "sum"))
-    used = find_num(j, ("used", "use", "usage"))
-    # Values may be in MB or GB; choose GB if <= 1024, else MB
+    # Collect candidate general-data (flowType == 1) detail records from known paths
+    candidates = []
+    for container in (j.get("resources"), j.get("shareData", {}).get("details"), j.get("details")):
+        if not isinstance(container, list):
+            continue
+        for entry in container:
+            details = entry.get("details") if isinstance(entry, dict) else None
+            if isinstance(details, list):
+                candidates.extend(d for d in details if isinstance(d, dict))
+            elif isinstance(entry, dict) and ("remain" in entry or "use" in entry):
+                candidates.append(entry)
+    general = [d for d in candidates if str(d.get("flowType")) == "1"]
+    picked = general[0] if general else None
+
+    remain_mb = num(picked.get("remain")) if picked else None
+    used_mb = num(picked.get("use")) if picked else None
+    total_mb = num(picked.get("total")) if picked else None
+
+    # Fallback to flowSumList / fresSumList (flowtype=1, values in MB)
+    if remain_mb is None or used_mb is None:
+        for key in ("flowSumList", "fresSumList"):
+            for row in j.get(key, []) or []:
+                if isinstance(row, dict) and str(row.get("flowtype")) == "1":
+                    remain_mb = remain_mb if remain_mb is not None else num(row.get("xcanusevalue"))
+                    used_mb = used_mb if used_mb is not None else num(row.get("xusedvalue"))
+                    break
+
     def to_gb(v):
-        if v is None:
-            return None
-        return round(v / 1024, 2) if v > 1024 else round(v, 2)
+        return round(v / 1024, 2) if v is not None else None
 
-    remain_gb, total_gb_v, used_gb = to_gb(remain), to_gb(total), to_gb(used)
-    if remain_gb is None and used_gb is None:
-        print("[ecs_token/proxy] raw snippet:", json.dumps(j, ensure_ascii=False)[:600])
-        return None
+    remain_gb, used_gb, total_gb_v = to_gb(remain_mb), to_gb(used_mb), to_gb(total_mb)
+    # Cross-check with the panel's own GB summary
+    can_use_all = num(j.get("canUseFlowAll"))
+    if remain_gb is None and can_use_all is not None:
+        remain_gb = round(can_use_all, 2)
+    if total_gb_v is None and remain_gb is not None and used_gb is not None:
+        total_gb_v = round(remain_gb + used_gb, 2)
     if total_gb is not None:
         total_gb_v = total_gb
     if used_gb is None and total_gb_v is not None and remain_gb is not None:
         used_gb = round(max(0.0, total_gb_v - remain_gb), 2)
     if remain_gb is None and total_gb_v is not None and used_gb is not None:
         remain_gb = round(max(0.0, total_gb_v - used_gb), 2)
+    if remain_gb is None and used_gb is None:
+        print("[ecs_token/proxy] raw snippet:", json.dumps(j, ensure_ascii=False)[:600])
+        return None
+    pct = num(picked.get("usedPercent")) if picked else None
+    if pct is None and total_gb_v and used_gb is not None:
+        pct = round(used_gb / total_gb_v * 100, 1)
     now = _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=8)))
     return {
         "updated_at": now.strftime("%Y-%m-%d %H:%M"),
         "mobile": mask_mobile(mobile),
-        "main_item": "ecs_token/proxy",
+        "main_item": "通用流量（余量面板）",
         "remain_gb": remain_gb,
         "total_gb": total_gb_v,
         "used_gb": used_gb,
-        "percent": round(used_gb / total_gb_v * 100, 1) if total_gb_v and used_gb is not None else None,
+        "percent": pct,
         "items": [],
         "channel": "ecs_token/proxy",
     }
