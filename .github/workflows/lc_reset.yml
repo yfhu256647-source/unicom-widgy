@@ -1,0 +1,27 @@
+name: LiveContainer 7-day reset after auto-sign
+
+on:
+  schedule:
+    - cron: '30 21 * * *'  # UTC 21:30 = Beijing 05:30 daily (after 05:01 auto-sign)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reset:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Reset LC countdown to 7d
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: python .github/lc_reset.py

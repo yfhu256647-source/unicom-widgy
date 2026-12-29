@@ -18,7 +18,9 @@ import urllib.request
 
 REPO_NAME = "unicom-widgy"
 API = "https://gitee.com/api/v5"
-FILES = ("usage.json", "usage.txt")
+FILES = ("usage.json", "usage.txt", "watch.json")
+# Allow a workflow to mirror only its own files: python .github/mirror_gitee.py watch.json
+ONLY = tuple(a for a in sys.argv[1:] if a)
 
 
 def api(method, path, token, body=None):
@@ -78,7 +80,7 @@ def main():
 
     # Uploading the first file via contents API creates the main branch automatically.
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
-    for name in FILES:
+    for name in (ONLY or FILES):
         if not os.path.isfile(name):
             print(f"WARN: {name} not found, skip", flush=True)
             continue

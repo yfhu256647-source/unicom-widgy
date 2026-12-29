@@ -51,4 +51,4 @@ jobs:
       - name: Mirror to Gitee (mainland-friendly endpoint for Widgy)
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
-        run: python .github/mirror_gitee.py
+        run: python .github/mirror_gitee.py usage.json usage.txt
