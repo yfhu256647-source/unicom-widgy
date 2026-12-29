@@ -1,0 +1,26 @@
+name: One-time cleanup watch.json on Gitee
+on: workflow_dispatch
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete watch.json from Gitee
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: |
+          python - <<'PY'
+          import json, os, urllib.request, urllib.error
+          token = os.environ['GITEE_TOKEN']
+          base = 'https://gitee.com/api/v5/repos/c253958728/unicom-widgy/contents/watch.json'
+          req = urllib.request.Request(base + '?ref=main', headers={'Authorization':'token '+token})
+          try:
+              with urllib.request.urlopen(req, timeout=20) as r:
+                  cur = json.load(r)
+          except urllib.error.HTTPError as e:
+              print('GET status', e.code, 'already gone?')
+              raise SystemExit(0 if e.code == 404 else 1)
+          body = json.dumps({'access_token': token, 'sha': cur['sha'], 'branch': 'main', 'message': 'chore: remove watch battery endpoint'}).encode()
+          dreq = urllib.request.Request(base, data=body, method='DELETE', headers={'Authorization':'token '+token,'Content-Type':'application/json'})
+          with urllib.request.urlopen(dreq, timeout=20) as r:
+              print('DELETE status', r.status)
+          PY
