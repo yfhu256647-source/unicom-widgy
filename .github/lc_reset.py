@@ -11,6 +11,7 @@ import datetime
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -32,15 +33,23 @@ def api(method, path, token, body=None):
             "User-Agent": "WorkBuddy-Gitee-Mirror",
         },
     )
-    try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            return resp.status, json.loads(resp.read().decode("utf-8") or "{}")
-    except urllib.error.HTTPError as e:
-        raw = e.read().decode("utf-8", errors="replace")
+    last_err = None
+    for attempt in range(4):
         try:
-            return e.code, json.loads(raw or "{}")
-        except json.JSONDecodeError:
-            return e.code, {"message": raw[:200]}
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8") or "{}")
+        except urllib.error.HTTPError as e:
+            raw = e.read().decode("utf-8", errors="replace")
+            try:
+                return e.code, json.loads(raw or "{}")
+            except json.JSONDecodeError:
+                return e.code, {"message": raw[:200]}
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            last_err = e
+            print(f"Gitee {method} {path} attempt {attempt + 1} failed: {e}", flush=True)
+            if attempt < 3:
+                time.sleep(2 + attempt * 3)
+    return 0, {"message": str(last_err)}
 
 
 def main():
