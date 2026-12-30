@@ -688,7 +688,7 @@ def write_output(data: dict) -> int:
         remain_gb = round(max(0.0, total_gb - used_gb), 2)
     lines = []
     if remain_gb is not None:
-        lines.append(f"剩余 {remain_gb:g} GB")
+        lines.append(f"本月流量剩余 {remain_gb:g} GB")
         if total_gb is not None:
             lines.append(f"共 {total_gb:g} GB")
         else:
