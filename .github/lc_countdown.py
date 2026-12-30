@@ -3,10 +3,10 @@
 """Recalculate LiveContainer 7-day signing countdown in Gitee lc.json.
 
 The iOS Shortcut writes lc.json only when a signature succeeds, setting:
-    line = "LC 7d", days = 7, updated_at = "<sign date/time>"
+    line = "ID 签剩余 7 天", days = 7, updated_at = "<sign date/time>"
 This job runs daily and updates ONLY line/days to:
     days = max(0, 7 - (today_beijing - sign_date))
-    line = "LC <days>d"
+    line = "ID 签剩余 <days> 天"
 updated_at and expiry are never touched, so updated_at stays a reliable
 record of the last successful signature.
 """
@@ -77,7 +77,7 @@ def main():
     today = datetime.datetime.now(TZ_CN).date()
     elapsed = max(0, (today - sign_date).days)
     days = max(0, PERIOD_DAYS - elapsed)
-    line = f"LC {days}d"
+    line = f"ID 签剩余 {days} 天"
 
     print(f"last sign: {sign_date}, today: {today}, elapsed: {elapsed}d, days left: {days}d", flush=True)
     if data.get("days") == days and data.get("line") == line:
