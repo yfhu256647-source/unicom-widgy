@@ -71,7 +71,9 @@ def main():
     status, cur = api("GET", path + "?ref=main", token)
     if status != 200 or not isinstance(cur, dict) or not cur.get("sha"):
         sys.exit(f"ERROR: GET {FILENAME} failed ({status}): {cur}")
-    data = json.loads(base64.b64decode(cur["content"]).decode("utf-8"))
+    # iOS Shortcut text blocks may append a literal newline inside a JSON string;
+    # strict=False tolerates that so the daily job can repair lc.json instead of crashing.
+    data = json.loads(base64.b64decode(cur["content"]).decode("utf-8"), strict=False)
 
     sign_date = parse_sign_date(data.get("updated_at"))
     today = datetime.datetime.now(TZ_CN).date()
