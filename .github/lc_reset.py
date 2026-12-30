@@ -3,7 +3,7 @@
 """Reset LiveContainer signing countdown to 7 days after the 05:01 auto-sign.
 
 Runs daily at Beijing 05:30. Writes lc.json on Gitee directly so Widgy shows
-"LC 7d" even if the iOS Shortcut's Gitee upload step failed overnight.
+"ID 签剩余 7 天" even if the iOS Shortcut's Gitee upload step failed overnight.
 The 00:00 countdown job then decrements from updated_at as usual.
 """
 import base64
@@ -70,7 +70,7 @@ def main():
 
     today = datetime.datetime.now(TZ_CN).date()
     data["days"] = 7
-    data["line"] = "LC 7d"
+    data["line"] = "ID 签剩余 7 天"
     data["updated_at"] = today.strftime("%Y-%m-%d")
     data["expiry"] = (today + datetime.timedelta(days=7)).strftime("%Y-%m-%d")
 
@@ -83,7 +83,7 @@ def main():
     status, res = api("PUT", path, token, body)
     if status not in (200, 201):
         sys.exit(f"ERROR: PUT {FILENAME} failed ({status}): {res}")
-    print(f"reset {FILENAME}: LC 7d, updated_at={data['updated_at']}, expiry={data['expiry']}", flush=True)
+    print(f"reset {FILENAME}: {data['line']}, updated_at={data['updated_at']}, expiry={data['expiry']}", flush=True)
 
 
 if __name__ == "__main__":
