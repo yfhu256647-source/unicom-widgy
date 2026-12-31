@@ -1,0 +1,32 @@
+name: VPN Subscription Quota for Widgy
+
+on:
+  schedule:
+    - cron: '10 21 * * *'  # UTC 21:10 = Beijing 05:10 daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Query VPN subscription quota
+        env:
+          VPN_SUB_URL: ${{ secrets.VPN_SUB_URL }}
+        run: python .github/vpn_usage.py
+
+      - name: Mirror to Gitee
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: python .github/mirror_gitee.py
