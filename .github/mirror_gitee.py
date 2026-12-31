@@ -18,7 +18,7 @@ import urllib.request
 
 REPO_NAME = "unicom-widgy"
 API = "https://gitee.com/api/v5"
-FILES = ("usage.json", "usage.txt", "vpn.json")
+FILES = ("usage.json", "usage.txt", "vpn.json", "quote.json")
 
 
 def api(method, path, token, body=None):
